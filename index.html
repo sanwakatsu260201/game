@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>リバーシ＆五目ならべ</title>
-<meta name="claude:search" content="スマホで遊べるリバーシと五目ならべのセット。1台でふたり対戦、CPU対戦（3段階の強さ・先手後手を選択）、部屋番号や招待リンクでの友だちとのネット対戦ができる。待った、置ける場所の表示、パスと勝敗の自動判定つき。緑の盤のリバーシと木目の盤の五目ならべ。オセロ風・連珠風のボードゲーム集。">
+<meta name="claude:search" content="スマホで遊べるリバーシと五目ならべのセット。1台でふたり対戦、CPU対戦（3段階の強さ・先手後手を選択）、部屋番号や招待リンクでの友だちとのネット対戦ができる。待った、CPU対戦でのヒント（強いCPUならここに置く）、置ける場所の表示、パスと勝敗の自動判定つき。緑の盤のリバーシと木目の盤の五目ならべ。オセロ風・連珠風のボードゲーム集。">
 <meta name="theme-color" content="#f3ead8">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&display=swap">
@@ -48,7 +48,7 @@ h1{margin:0;font-size:clamp(20px,5.4vw,28px);line-height:1.1;font-weight:800;col
 #wrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;max-width:560px;width:100%;margin:6px auto 0;position:relative}
 #frame{position:relative;padding:8px;border-radius:14px;background:#6b4a1f;box-shadow:0 6px 0 #4a3214,0 12px 24px #0003;touch-action:none}
 #bd{display:block;border-radius:6px}
-#toast{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);background:#2d2418e6;color:#fff;font-weight:800;font-size:16px;padding:10px 18px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .25s;white-space:nowrap}
+#toast{position:absolute;left:0;right:0;margin:0 auto;width:max-content;top:12%;max-width:92%;text-align:center;transform:translateY(-50%);background:#2d2418e6;color:#fff;font-weight:800;font-size:16px;padding:10px 18px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .25s;white-space:pre-line}
 #toast.on{opacity:1}
 #ov{position:absolute;inset:0;border-radius:14px;background:#f3ead8f5;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:10px;text-align:center;padding:14px;overflow-y:auto;z-index:5}
 #ov>:first-child{margin-top:auto}#ov>:last-child{margin-bottom:auto}
@@ -74,14 +74,16 @@ h1{margin:0;font-size:clamp(20px,5.4vw,28px);line-height:1.1;font-weight:800;col
 </div>
 
 <style>
-#pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-width:560px;width:100%;margin:10px auto 12px}
-#pad button{min-height:52px;border-radius:14px;border:0;background:#fff;color:var(--wood);box-shadow:0 4px 0 var(--wood);font-size:16px;font-weight:800}
+#pad{display:flex;gap:8px;max-width:560px;width:100%;margin:10px auto 12px}
+#pad button{flex:1 1 0;min-width:0;white-space:nowrap;padding:0 4px;min-height:52px;border-radius:14px;border:0;background:#fff;color:var(--wood);box-shadow:0 4px 0 var(--wood);font-size:16px;font-weight:800}
 #pad button:active{transform:translateY(3px);box-shadow:0 1px 0 var(--wood)}
 #pad button:disabled{opacity:.4}
+#pad .hn{background:var(--acc);color:#4a3600;box-shadow:0 4px 0 #c9a000}
 #pad .ok{background:var(--grn);color:#fff;box-shadow:0 4px 0 #11592f}
 </style>
 <div id="pad">
   <button id="undo">待った</button>
+  <button id="hint" class="hn">ヒント</button>
   <button id="ok" class="ok">ここに置く</button>
   <button id="quit">やめる</button>
 </div>
@@ -96,6 +98,7 @@ const lset=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 const NAME={rv:'リバーシ',gm:'五目ならべ'},CN=['','黒','白'];
 const D8=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]],D4=[[1,0],[0,1],[1,1],[1,-1]];
 let game=ls('bg-game','rv')==='gm'?'gm':'rv',cpuCol=ls('bg-cpucol','1')==='2'?2:1;
+let hintI=-1,hintT=0;
 let G=null,g=40,side=320,pend=-1,anim=[],busy=false,cpuT=null,snd=ls('bg-snd','1')!=='0';
 
 /* ---- sound ---- */
@@ -124,7 +127,7 @@ function newGame(gm,mode,o){
   const N=gm==='rv'?8:15,b=new Int8Array(N*N);
   if(gm==='rv'){b[27]=2;b[36]=2;b[28]=1;b[35]=1}
   G={gm,N,b,turn:1,mode,me:o.me||1,lv:o.lv??1,hist:[],over:false,win:-1,last:-1,line:[]};
-  pend=-1;anim=[];ov.hidden=true;size();ui();maybeCpu();
+  pend=-1;hintI=-1;anim=[];ov.hidden=true;size();ui();maybeCpu();
 }
 const human=()=>G&&!G.over&&!busy&&(G.mode==='local'||G.turn===G.me);
 function play(i,net){
@@ -135,7 +138,7 @@ function play(i,net){
   else{if(i<0||i>=N*N||G.b[i])return false;G.hist.push({b:G.b.slice(),turn:p,last:G.last});G.b[i]=p;G.last=i;sfx('put');
     const L=fiveAt(G.b,N,i);if(L){G.line=L;end(p)}else if(G.b.every(v=>v))end(0);else G.turn=3-p}
   if(G.mode==='net'&&!net)send({t:'mv',i});
-  pend=-1;ui();maybeCpu();return true;
+  pend=-1;hintI=-1;ui();maybeCpu();return true;
 }
 function nextRv(){const o=3-G.turn;
   if(legal(G.b,8,o).length)G.turn=o;
@@ -144,7 +147,7 @@ function nextRv(){const o=3-G.turn;
 function end(w){G.over=true;G.win=w;ui();
   const mine=G.mode!=='local';
   setTimeout(()=>{if(mine&&w&&w!==G.me)sfx('lose');else sfx('win');screen('result')},900)}
-function undo(){if(!G||G.mode==='net'||!G.hist.length||(G.over&&G.mode==='net'))return;
+function undo(){hintI=-1;if(!G||G.mode==='net'||!G.hist.length||(G.over&&G.mode==='net'))return;
   clearTimeout(cpuT);busy=false;G.over=false;G.win=-1;G.line=[];anim=[];pend=-1;
   if(G.mode==='local'){const h=G.hist.pop();G.b=h.b;G.turn=h.turn;G.last=h.last}
   else{let ok=false;while(G.hist.length){const h=G.hist.pop();G.b=h.b;G.turn=h.turn;G.last=h.last;if(h.turn===G.me){ok=true;break}}}
@@ -306,7 +309,8 @@ function ui(){
   else if(busy)m='CPUが考えています…';else if(G.mode==='net'&&G.turn!==G.me)m='あいての番です';
   else m=(G.mode==='local'?CN[G.turn]+'の番です':'あなたの番です（'+CN[G.turn]+'）');
   $('msg').textContent=m;
-  $('ok').style.visibility=(G?G.gm:game)==='gm'?'visible':'hidden';$('ok').disabled=!(pend>=0&&human());
+  $('ok').style.display=(G?G.gm:game)==='gm'?'':'none';
+  $('hint').style.display=G&&G.mode==='cpu'?'':'none';$('hint').disabled=!human();$('ok').disabled=!(pend>=0&&human());
   $('undo').disabled=!G||G.mode==='net'||!G.hist.length||busy;
   $('quit').textContent=G&&G.mode==='net'&&!G.over?'投了':'やめる';$('quit').disabled=!G;
   $('ttl').textContent=G?NAME[G.gm]:'リバーシ＆五目ならべ';
@@ -343,6 +347,9 @@ function draw(now){
   if(G.last>=0){ctx.fillStyle='#ff3b3b';ctx.beginPath();ctx.arc((G.last%N+.5)*g,((G.last/N|0)+.5)*g,Math.max(2.5,g*.1),0,7);ctx.fill()}
   if(!rv&&pend>=0&&human()){ctx.globalAlpha=.55;stone((pend%N+.5)*g,((pend/N|0)+.5)*g,r,G.turn);ctx.globalAlpha=1;
     ctx.strokeStyle='#ff3b3b';ctx.lineWidth=2;ctx.strokeRect((pend%N)*g+1,(pend/N|0)*g+1,g-2,g-2)}
+  if(hintI>=0&&human()){const x=(hintI%N+.5)*g,y=((hintI/N|0)+.5)*g,ph=(now-hintT)/1000,rr=g*(.42+.08*Math.sin(ph*6));
+    ctx.strokeStyle='#ffcf3f';ctx.lineWidth=Math.max(3,g*.12);ctx.beginPath();ctx.arc(x,y,rr,0,7);ctx.stroke();
+    ctx.strokeStyle='#ff8a00';ctx.lineWidth=Math.max(1.5,g*.05);ctx.beginPath();ctx.arc(x,y,rr+g*.08,0,7);ctx.stroke()}
   if(G.line.length){const L=G.line.map(i=>[(i%N+.5)*g,((i/N|0)+.5)*g]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
     ctx.strokeStyle='#ff3b3bcc';ctx.lineWidth=Math.max(3,g*.18);ctx.lineCap='round';ctx.beginPath();ctx.moveTo(...L[0]);ctx.lineTo(...L[L.length-1]);ctx.stroke()}
 }
@@ -355,6 +362,11 @@ cv.addEventListener('pointerdown',e=>{
   if(G.gm==='rv'){if(!play(i))toast('そこには置けません')}
   else{if(G.b[i])return;if(pend===i)play(i);else{pend=i;ui()}}
 });
+$('hint').addEventListener('click',()=>{ac();if(!human()||G.mode!=='cpu')return;
+  const b=$('hint');b.textContent='考え中…';b.disabled=true;
+  setTimeout(()=>{const sv=G.lv;G.lv=2;let i=-1;try{i=G.gm==='rv'?cpuRv():cpuGm()}finally{G.lv=sv}
+    b.textContent='ヒント';if(i<0){ui();return}hintI=i;hintT=performance.now();
+    if(G.gm==='gm'){pend=i;toast('ここがおすすめ！\nもう一度タップで確定')}else toast('ここがおすすめ！');ui()},30)});
 $('ok').addEventListener('click',()=>{ac();if(pend>=0&&human())play(pend)});
 $('undo').addEventListener('click',()=>{ac();undo()});
 $('quit').addEventListener('click',()=>{ac();if(G)screen('quit')});
