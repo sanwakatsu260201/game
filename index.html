@@ -126,6 +126,7 @@ function newGame(gm,mode,o){
   clearTimeout(cpuT);busy=false;
   const N=gm==='rv'?8:15,b=new Int8Array(N*N);
   if(gm==='rv'){b[27]=2;b[36]=2;b[28]=1;b[35]=1}
+  if(mode==='net')keepAwake(true);
   G={gm,N,b,turn:1,mode,me:o.me||1,lv:o.lv??1,hist:[],over:false,win:-1,last:-1,line:[]};
   pend=-1;hintI=-1;anim=[];ov.hidden=true;size();ui();maybeCpu();
 }
@@ -137,7 +138,7 @@ function play(i,net){
     for(const j of f){G.b[j]=p;anim.push({i:j,t,p})}G.last=i;sfx('put');sfx('flip',f.length);nextRv()}
   else{if(i<0||i>=N*N||G.b[i])return false;G.hist.push({b:G.b.slice(),turn:p,last:G.last});G.b[i]=p;G.last=i;sfx('put');
     const L=fiveAt(G.b,N,i);if(L){G.line=L;end(p)}else if(G.b.every(v=>v))end(0);else G.turn=3-p}
-  if(G.mode==='net'&&!net)send({t:'mv',i});
+  if(G.mode==='net'&&!net)send({t:'mv',i,n:G.hist.length,rid,s:stateOf()});
   pend=-1;hintI=-1;ui();maybeCpu();return true;
 }
 function nextRv(){const o=3-G.turn;
@@ -198,23 +199,44 @@ function cpuGm(){const N=15,b=G.b,p=G.turn,o=3-p;
   if(G.lv===0&&Math.random()<.35)return cand[Math.min(cand.length-1,1+(Math.random()*4|0))].i;
   return cand[0].i}
 
-/* ---- network (中継サーバー経由) ---- */
+/* ---- network (中継サーバー経由・切断に強い版) ---- */
 const BROKER='wss://broker.hivemq.com:8884/mqtt',TOPIC='bangame/v1/room/';
 let cli=null,myId='',partner=null,topic='',lastSeen=0,hbT=null,joinT=null,connT=null,isHost=false,room='',again={me:false,op:false},hostCol=1;
+let rid=0,away=false,awayT=null,netDown=false,wl=null;
 function pub(o,q){if(!cli)return;o.from=myId;try{cli.publish(topic,JSON.stringify(o),{qos:q??1})}catch(e){}}
 function send(o){if(cli&&partner)pub(o,o.t==='hb'?0:1)}
-function hangup(){clearInterval(hbT);clearTimeout(joinT);clearTimeout(connT);
+async function keepAwake(on){try{if(on&&!wl&&navigator.wakeLock&&document.visibilityState==='visible'){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}
+  if(!on&&wl){const w=wl;wl=null;await w.release()}}catch(e){}}
+function hangup(){clearInterval(hbT);clearTimeout(joinT);clearTimeout(connT);clearTimeout(awayT);away=false;netDown=false;keepAwake(false);
   if(cli){try{if(partner)pub({t:'bye'},0);const c=cli;setTimeout(()=>{try{c.end(true)}catch(e){}},300)}catch(e){}}cli=null;partner=null}
 function netStart(code,onReady){
   if(typeof mqtt==='undefined'){screen('err','通信の準備ができませんでした。電波のよい所で、ページを開き直してください。');return}
   hangup();myId=Math.random().toString(36).slice(2,10);topic=TOPIC+code;let first=true;
-  const c=mqtt.connect(BROKER,{clientId:'bg-'+myId,clean:true,connectTimeout:8000,reconnectPeriod:2000,keepalive:20,will:{topic,payload:JSON.stringify({t:'bye',from:myId}),qos:0,retain:false}});
+  const c=mqtt.connect(BROKER,{clientId:'bg-'+myId,clean:true,connectTimeout:8000,reconnectPeriod:2000,keepalive:30,will:{topic,payload:JSON.stringify({t:'drop',from:myId}),qos:0,retain:false}});
   cli=c;
   connT=setTimeout(()=>{if(cli===c&&first){hangup();screen('err','対戦サーバーにつながりませんでした。もう一度お試しください。')}},12000);
-  c.on('connect',()=>c.subscribe(topic,{qos:1},err=>{if(cli!==c)return;if(err){hangup();screen('err','対戦サーバーにつながりませんでした。');return}if(first){first=false;clearTimeout(connT);onReady()}}));
+  c.on('connect',()=>c.subscribe(topic,{qos:1},err=>{if(cli!==c)return;if(err){if(first){hangup();screen('err','対戦サーバーにつながりませんでした。')}return}
+    const was=netDown;netDown=false;
+    if(first){first=false;clearTimeout(connT);onReady()}else if(partner){send({t:'back'});if(was)toast('つながりました')}
+    if(G)ui()}));
+  c.on('close',()=>{if(cli===c&&!first&&partner){netDown=true;if(G)ui()}});
   c.on('message',(tp,pl)=>{if(cli!==c)return;let m;try{m=JSON.parse(pl.toString())}catch(e){return}if(!m||typeof m!=='object'||m.from===myId)return;handle(m)});
   c.on('error',()=>{});
 }
+function stateOf(){return G?{rid,gm:G.gm,hc:hostCol,b:Array.from(G.b),turn:G.turn,last:G.last,n:G.hist.length,over:G.over,win:G.win,line:G.line}:null}
+function applyState(s){
+  if(!s||!Array.isArray(s.b)||typeof s.rid!=='number')return;
+  if(s.rid<rid)return;
+  if(s.rid>rid||!G||G.mode!=='net'){rid=s.rid;hostCol=s.hc===2?2:1;game=s.gm==='gm'?'gm':'rv';newGame(game,'net',{me:isHost?hostCol:3-hostCol})}
+  if(!(s.n>G.hist.length))return;
+  const N=G.N;if(s.b.length!==N*N)return;
+  G.b=Int8Array.from(s.b.map(v=>v===1||v===2?v:0));G.turn=s.turn===2?2:1;G.last=Number.isInteger(s.last)?s.last:-1;
+  while(G.hist.length<s.n)G.hist.push(null);anim=[];pend=-1;hintI=-1;
+  if(s.over&&!G.over){G.line=Array.isArray(s.line)?s.line.filter(Number.isInteger):[];end(s.win===1||s.win===2?s.win:0)}
+  ui();
+}
+function partnerAway(){if(away)return;away=true;if(G)ui();clearTimeout(awayT);awayT=setTimeout(()=>{if(away)lost()},180000)}
+function partnerBack(){if(!away)return;away=false;clearTimeout(awayT);toast('あいてが戻りました');if(G)ui()}
 function handle(m){
   if(!partner){
     if(isHost&&m.t==='hello'){partner=m.from;pub({t:'welcome',to:m.from});paired()}
@@ -224,22 +246,34 @@ function handle(m){
   if(m.from!==partner){if(isHost&&m.t==='hello')pub({t:'full',to:m.from});return}
   lastSeen=Date.now();
   if(m.t==='bye'){lost();return}
-  if(m.t==='start'&&!isHost){game=m.gm==='gm'?'gm':'rv';hostCol=m.hc===2?2:1;newGame(game,'net',{me:3-hostCol})}
-  else if(m.t==='mv'&&G&&G.mode==='net'&&!G.over&&G.turn!==G.me&&Number.isInteger(m.i))play(m.i,true);
+  if(m.t==='drop'){partnerAway();return}
+  partnerBack();
+  if(m.t==='start'&&!isHost){rid=m.rid|0;game=m.gm==='gm'?'gm':'rv';hostCol=m.hc===2?2:1;newGame(game,'net',{me:3-hostCol})}
+  else if(m.t==='mv'&&G&&G.mode==='net'){
+    if(m.rid!==rid||m.n!==G.hist.length+1)applyState(m.s);
+    else if(!G.over&&G.turn!==G.me&&Number.isInteger(m.i)&&!play(m.i,true))applyState(m.s)}
+  else if(m.t==='back'||m.t==='sync'){if(G&&G.mode==='net')send({t:'st',s:stateOf()})}
+  else if(m.t==='st'){const n0=G?G.hist.length:-1,r0=rid;applyState(m.s);
+    if(G&&m.s&&(m.s.rid<r0||(m.s.rid===r0&&n0>m.s.n)))send({t:'st',s:stateOf()})}
   else if(m.t==='resign'&&G&&!G.over){toast('あいてが投了しました');end(G.me)}
   else if(m.t==='again'){again.op=true;checkAgain()}
 }
 function paired(){lastSeen=Date.now();if(location.hash)history.replaceState(null,'',location.pathname);
-  clearInterval(hbT);hbT=setInterval(()=>{send({t:'hb'});if(Date.now()-lastSeen>20000)lost()},2000);
+  clearInterval(hbT);hbT=setInterval(()=>{send({t:'hb'});if(Date.now()-lastSeen>25000)partnerAway()},3000);
   if(isHost){hostCol=1;startRound()}else{ov.hidden=false;ov.innerHTML='<h2>つながりました</h2><p>まもなく始まります</p>'}}
-function startRound(){again={me:false,op:false};send({t:'start',gm:game,hc:hostCol});newGame(game,'net',{me:hostCol})}
+function startRound(){again={me:false,op:false};rid++;send({t:'start',gm:game,hc:hostCol,rid});newGame(game,'net',{me:hostCol})}
 function checkAgain(){if(isHost&&again.me&&again.op){hostCol=3-hostCol;startRound()}}
-function lost(){if(!partner&&!cli)return;hangup();if(G&&G.mode==='net'){G.over=true;screen('err','あいてとの接続が切れました。')}}
-function host(){isHost=true;room=String(Math.floor(100000+Math.random()*900000));screen('connecting');netStart(room,()=>screen('wait-host'))}
+function lost(){if(!partner&&!cli)return;hangup();if(G&&G.mode==='net'){G.over=true;screen('err','あいてとの接続が切れました。（3分以上もどりませんでした）')}}
+function host(){isHost=true;rid=0;room=String(Math.floor(100000+Math.random()*900000));screen('connecting');netStart(room,()=>screen('wait-host'))}
 function join(code){if(!/^\d{6}$/.test(code)){screen('join','6けたの数字を入れてください');return}
-  isHost=false;room=code;screen('connecting');
+  isHost=false;rid=0;room=code;screen('connecting');
   netStart(code,()=>{pub({t:'hello'});joinT=setTimeout(()=>{if(!partner)pub({t:'hello'})},2500);
     setTimeout(()=>{if(!partner&&cli&&!isHost){hangup();screen('join','その部屋が見つかりません。部屋をつくった人の画面がひらいているか確かめてください')}},7000)})}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible'||!partner||!G||G.mode!=='net')return;
+  keepAwake(true);
+  if(cli&&!cli.connected){try{cli.reconnect()}catch(e){}}else send({t:'sync'});
+});
 const inviteUrl=()=>location.origin+location.pathname+'#'+room;
 
 /* ---- screens ---- */
@@ -306,8 +340,9 @@ function ui(){
   $('p1').classList.toggle('on',!!G&&!G.over&&G.turn===1);$('p2').classList.toggle('on',!!G&&!G.over&&G.turn===2);
   let m='';
   if(!G)m='';else if(G.over)m=G.win===0?'引き分け':(G.mode==='local'?CN[G.win]+'の勝ち':G.win===G.me?'あなたの勝ち':'あなたの負け');
-  else if(busy)m='CPUが考えています…';else if(G.mode==='net'&&G.turn!==G.me)m='あいての番です';
+  else if(busy)m='CPUが考えています…';else if(G.mode==='net'&&netDown)m='通信が切れています。再接続しています…';else if(G.mode==='net'&&away&&G.turn!==G.me)m='あいての通信が切れています。戻るのを待っています…';else if(G.mode==='net'&&G.turn!==G.me)m='あいての番です';
   else m=(G.mode==='local'?CN[G.turn]+'の番です':'あなたの番です（'+CN[G.turn]+'）');
+  if(G&&!G.over&&G.mode==='net'&&away&&G.turn===G.me)m+='（あいては通信待ち）';
   $('msg').textContent=m;
   $('ok').style.display=(G?G.gm:game)==='gm'?'':'none';
   $('hint').style.display=G&&G.mode==='cpu'?'':'none';$('hint').disabled=!human();$('ok').disabled=!(pend>=0&&human());
@@ -373,7 +408,7 @@ $('quit').addEventListener('click',()=>{ac();if(G)screen('quit')});
 $('menu').addEventListener('click',()=>{ac();if(G&&!G.over)screen('quit');else toTitle()});
 $('snd').addEventListener('click',()=>{ac();snd=!snd;lset('bg-snd',snd?'1':'0');$('snd').textContent=snd?'♪ ON':'♪ OFF'});
 $('snd').textContent=snd?'♪ ON':'♪ OFF';
-addEventListener('pagehide',()=>{if(partner)pub({t:'bye'},0)});
+addEventListener('pagehide',()=>{if(partner)pub({t:'drop'},0)});
 
 if(!fromHash())screen('title');
 idle();requestAnimationFrame(loop);
